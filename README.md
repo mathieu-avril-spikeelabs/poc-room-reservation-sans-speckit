@@ -3,3 +3,21 @@
 Essai comparatif : la même application de réservation de salles que `poc-room-reservation`, construite par des agents sans Spec Kit, à partir des mêmes descriptions de fonctionnalités et avec les mêmes règles de travail (TDD, `./check.sh`, CI, une PR par fonctionnalité).
 
 Vérification complète : `./check.sh`.
+
+## API
+
+Lancer l'API sur `http://127.0.0.1:3000` : `cargo run`. Les salles sont définies dans `backend/src/main.rs` ; les réservations sont gardées en mémoire et perdues à l'arrêt.
+
+| Requête | Effet |
+|---|---|
+| `GET /salles` | Liste des salles (`id`, `nom`, `capacite`) |
+| `POST /salles/{id}/reservations` | Réserve la salle sur un créneau |
+| `GET /salles/{id}/reservations?date=AAAA-MM-JJ` | Réservations de la salle ce jour-là, par heure de début |
+
+```bash
+curl -X POST http://127.0.0.1:3000/salles/1/reservations \
+  -H 'Content-Type: application/json' \
+  -d '{"date":"2030-01-15","heure_debut":"09:00","heure_fin":"10:30","participants":3}'
+```
+
+Un refus renvoie `{"erreur": "…"}` : `400` requête ou format invalide, `404` salle inconnue, `409` chevauchement, `422` capacité dépassée, aucun participant, ou créneau incohérent, non aligné sur 30 minutes (minutes à 00 ou 30) ou déjà terminé (heure locale du serveur).
