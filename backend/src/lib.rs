@@ -8,7 +8,7 @@ use axum::{
     },
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get},
 };
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize, Serializer};
@@ -22,6 +22,7 @@ pub struct Salle {
 
 #[derive(Clone, Serialize)]
 struct Reservation {
+    numero: u32,
     salle_id: u32,
     date: NaiveDate,
     #[serde(serialize_with = "serialiser_heure")]
@@ -29,6 +30,12 @@ struct Reservation {
     #[serde(serialize_with = "serialiser_heure")]
     heure_fin: NaiveTime,
     participants: u32,
+}
+
+impl Reservation {
+    fn est_terminee(&self, maintenant: NaiveDateTime) -> bool {
+        self.date.and_time(self.heure_fin) <= maintenant
+    }
 }
 
 /// Dates et heures restent des textes ici, pour répondre en français si leur format est invalide.
@@ -49,7 +56,14 @@ struct Etat {
     /// Donne l'heure locale courante ; injectée pour que les tests la fixent.
     horloge: fn() -> NaiveDateTime,
     salles: Vec<Salle>,
-    reservations: Mutex<Vec<Reservation>>,
+    registre: Mutex<Registre>,
+}
+
+#[derive(Default)]
+struct Registre {
+    /// Conservé à part : le numéro d'une réservation annulée n'est jamais réattribué.
+    dernier_numero: u32,
+    reservations: Vec<Reservation>,
 }
 
 impl Etat {
@@ -78,10 +92,11 @@ pub fn application(salles: Vec<Salle>, horloge: fn() -> NaiveDateTime) -> Router
     Router::new()
         .route("/salles", get(lister_salles))
         .route("/salles/{id}/reservations", get(consulter).post(reserver))
+        .route("/reservations/{numero}", delete(annuler))
         .with_state(Arc::new(Etat {
             horloge,
             salles,
-            reservations: Mutex::default(),
+            registre: Mutex::default(),
         }))
 }
 
@@ -103,7 +118,8 @@ async fn reserver(
                 .to_string(),
         )
     })?;
-    let reservation = Reservation {
+    let mut reservation = Reservation {
+        numero: 0, // Attribué une fois la réservation acceptée.
         salle_id: salle.id,
         date: lire_date(&demande.date)?,
         heure_debut: lire_heure(&demande.heure_debut)?,
@@ -124,7 +140,7 @@ async fn reserver(
                 .to_string(),
         );
     }
-    if reservation.date.and_time(reservation.heure_fin) <= (etat.horloge)() {
+    if reservation.est_terminee((etat.horloge)()) {
         return refus(
             "Créneau dans le passé : la réservation doit se terminer après l'heure actuelle."
                 .to_string(),
@@ -142,8 +158,8 @@ async fn reserver(
 
     // Le verrou couvre la vérification et l'ajout : deux demandes simultanées ne peuvent pas
     // obtenir le même créneau.
-    let mut reservations = etat.reservations.lock().unwrap();
-    if let Some(existante) = reservations.iter().find(|r| {
+    let mut registre = etat.registre.lock().unwrap();
+    if let Some(existante) = registre.reservations.iter().find(|r| {
         r.salle_id == reservation.salle_id
             && r.date == reservation.date
             && r.heure_debut < reservation.heure_fin
@@ -159,7 +175,9 @@ async fn reserver(
             ),
         ));
     }
-    reservations.push(reservation.clone());
+    registre.dernier_numero += 1;
+    reservation.numero = registre.dernier_numero;
+    registre.reservations.push(reservation.clone());
     Ok((StatusCode::CREATED, Json(reservation)))
 }
 
@@ -177,15 +195,43 @@ async fn consulter(
     })?;
     let date = lire_date(&journee.date)?;
     let mut reservations: Vec<_> = etat
-        .reservations
+        .registre
         .lock()
         .unwrap()
+        .reservations
         .iter()
         .filter(|r| r.salle_id == salle.id && r.date == date)
         .cloned()
         .collect();
     reservations.sort_by_key(|r| r.heure_debut);
     Ok(Json(reservations))
+}
+
+async fn annuler(
+    State(etat): State<Arc<Etat>>,
+    Path(numero): Path<String>,
+) -> Result<StatusCode, Erreur> {
+    let reservations = &mut etat.registre.lock().unwrap().reservations;
+    let position = numero
+        .parse()
+        .ok()
+        .and_then(|numero: u32| reservations.iter().position(|r| r.numero == numero))
+        .ok_or_else(|| {
+            Erreur(
+                StatusCode::NOT_FOUND,
+                format!("Aucune réservation ne porte le numéro « {numero} »."),
+            )
+        })?;
+    if reservations[position].est_terminee((etat.horloge)()) {
+        return Err(Erreur(
+            StatusCode::CONFLICT,
+            format!(
+                "La réservation n° {numero} est déjà terminée : elle ne peut plus être annulée."
+            ),
+        ));
+    }
+    reservations.remove(position);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 const FORMAT_DATE: &str = "%Y-%m-%d";
