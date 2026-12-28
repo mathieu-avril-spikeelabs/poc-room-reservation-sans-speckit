@@ -4,6 +4,20 @@ Essai comparatif : la même application de réservation de salles que `poc-room-
 
 Vérification complète : `./check.sh`.
 
+## Interface web
+
+Avec Node.js 22, lancer l'API et l'interface dans deux terminaux, puis ouvrir `http://localhost:5173` :
+
+```bash
+cargo run
+```
+
+```bash
+cd frontend && npm ci && npm run dev
+```
+
+L'interface affiche les décisions de l'API sans redéfinir les règles métier. Vite relaie les requêtes `/api` vers `http://127.0.0.1:3000`.
+
 ## API
 
 Lancer l'API sur `http://127.0.0.1:3000` : `cargo run`. Les salles sont définies dans `backend/src/main.rs` ; les réservations sont gardées en mémoire et perdues à l'arrêt.
