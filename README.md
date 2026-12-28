@@ -11,8 +11,9 @@ Lancer l'API sur `http://127.0.0.1:3000` : `cargo run`. Les salles sont définie
 | Requête | Effet |
 |---|---|
 | `GET /salles` | Liste des salles (`id`, `nom`, `capacite`) |
-| `POST /salles/{id}/reservations` | Réserve la salle sur un créneau |
+| `POST /salles/{id}/reservations` | Réserve la salle sur un créneau et renvoie le `numero` de réservation |
 | `GET /salles/{id}/reservations?date=AAAA-MM-JJ` | Réservations de la salle ce jour-là, par heure de début |
+| `DELETE /reservations/{numero}` | Annule une réservation non terminée (`204`) |
 
 ```bash
 curl -X POST http://127.0.0.1:3000/salles/1/reservations \
@@ -20,4 +21,4 @@ curl -X POST http://127.0.0.1:3000/salles/1/reservations \
   -d '{"date":"2030-01-15","heure_debut":"09:00","heure_fin":"10:30","participants":3}'
 ```
 
-Un refus renvoie `{"erreur": "…"}` : `400` requête ou format invalide, `404` salle inconnue, `409` chevauchement, `422` capacité dépassée, aucun participant, ou créneau incohérent, non aligné sur 30 minutes (minutes à 00 ou 30) ou déjà terminé (heure locale du serveur).
+Un refus renvoie `{"erreur": "…"}` : `400` requête ou format invalide, `404` salle ou numéro de réservation inconnu, `409` chevauchement ou annulation d'une réservation terminée, `422` capacité dépassée, aucun participant, ou créneau incohérent, non aligné sur 30 minutes (minutes à 00 ou 30) ou déjà terminé (heure locale du serveur).

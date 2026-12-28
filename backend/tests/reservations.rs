@@ -1,10 +1,12 @@
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode},
 };
 use backend::{Salle, application};
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -18,6 +20,10 @@ fn maintenant() -> NaiveDateTime {
 }
 
 fn application_de_test() -> Router {
+    application_avec_horloge(maintenant)
+}
+
+fn application_avec_horloge(horloge: fn() -> NaiveDateTime) -> Router {
     application(
         vec![
             Salle {
@@ -31,7 +37,7 @@ fn application_de_test() -> Router {
                 capacite: 8,
             },
         ],
-        maintenant,
+        horloge,
     )
 }
 
@@ -47,6 +53,11 @@ async fn envoyer(app: &Router, requete: Request<Body>) -> (StatusCode, Value) {
 
 async fn lire(app: &Router, uri: &str) -> (StatusCode, Value) {
     envoyer(app, Request::get(uri).body(Body::empty()).unwrap()).await
+}
+
+async fn annuler(app: &Router, numero: &str) -> (StatusCode, Value) {
+    let uri = format!("/reservations/{numero}");
+    envoyer(app, Request::delete(uri).body(Body::empty()).unwrap()).await
 }
 
 async fn poster(app: &Router, uri: &str, corps: String) -> (StatusCode, Value) {
@@ -87,6 +98,7 @@ async fn reserve_une_salle_libre() {
     assert_eq!(
         corps,
         json!({
+            "numero": 1,
             "salle_id": 1,
             "date": "2030-01-15",
             "heure_debut": "09:00",
@@ -248,8 +260,9 @@ async fn consulte_les_reservations_d_une_salle_pour_une_journee() {
 
     let (statut, corps) = lire(&app, "/salles/1/reservations?date=2030-01-15").await;
     assert_eq!(statut, StatusCode::OK);
-    let attendue = |debut: &str, fin: &str| {
+    let attendue = |numero: u32, debut: &str, fin: &str| {
         json!({
+            "numero": numero,
             "salle_id": 1,
             "date": "2030-01-15",
             "heure_debut": debut,
@@ -259,7 +272,7 @@ async fn consulte_les_reservations_d_une_salle_pour_une_journee() {
     };
     assert_eq!(
         corps,
-        json!([attendue("09:00", "10:00"), attendue("14:00", "15:00")])
+        json!([attendue(2, "09:00", "10:00"), attendue(1, "14:00", "15:00")])
     );
 }
 
@@ -342,4 +355,74 @@ async fn refuse_un_creneau_dans_le_passe() {
 async fn accepte_un_creneau_en_cours() {
     let (statut, _) = reserver(&application_de_test(), 1, "07:00", "08:00").await;
     assert_eq!(statut, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn attribue_un_numero_unique_jamais_reutilise() {
+    let app = application_de_test();
+    let (_, premiere) = reserver(&app, 1, "09:00", "10:00").await;
+    let (_, deuxieme) = reserver(&app, 2, "09:00", "10:00").await;
+    assert_eq!(premiere["numero"], 1);
+    assert_eq!(deuxieme["numero"], 2);
+    // Annuler la dernière réservation ne libère pas son numéro.
+    annuler(&app, "2").await;
+    let (_, troisieme) = reserver(&app, 2, "09:00", "10:00").await;
+    assert_eq!(troisieme["numero"], 3);
+}
+
+#[tokio::test]
+async fn annule_une_reservation_et_libere_son_creneau() {
+    let app = application_de_test();
+    reserver(&app, 1, "09:00", "10:00").await;
+    let (_, conservee) = reserver(&app, 1, "10:00", "11:00").await;
+
+    let (statut, corps) = annuler(&app, "1").await;
+    assert_eq!(statut, StatusCode::NO_CONTENT);
+    assert_eq!(corps, Value::Null);
+
+    let (_, journee) = lire(&app, "/salles/1/reservations?date=2030-01-15").await;
+    assert_eq!(journee, json!([conservee]));
+    let (statut, _) = reserver(&app, 1, "09:00", "10:00").await;
+    assert_eq!(statut, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn refuse_d_annuler_un_numero_inconnu() {
+    let app = application_de_test();
+    reserver(&app, 1, "09:00", "10:00").await;
+    annuler(&app, "1").await;
+    // Déjà annulée, jamais attribué, non numérique.
+    for numero in ["1", "99", "abc"] {
+        let (statut, corps) = annuler(&app, numero).await;
+        assert_eq!(statut, StatusCode::NOT_FOUND);
+        assert_eq!(
+            corps,
+            json!({"erreur": format!("Aucune réservation ne porte le numéro « {numero} ».")})
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuse_d_annuler_une_reservation_terminee_mais_accepte_une_reservation_en_cours() {
+    // Minutes écoulées depuis 07:30.
+    static MINUTES: AtomicI64 = AtomicI64::new(0);
+    fn horloge() -> NaiveDateTime {
+        maintenant() + TimeDelta::minutes(MINUTES.load(Ordering::Relaxed))
+    }
+    let app = application_avec_horloge(horloge);
+    let (_, terminee) = reserver(&app, 1, "08:00", "09:00").await;
+    reserver(&app, 2, "08:00", "09:30").await;
+
+    // 09:00 : la première se termine à l'instant, la seconde est en cours.
+    MINUTES.store(90, Ordering::Relaxed);
+    let (statut, corps) = annuler(&app, "1").await;
+    assert_eq!(statut, StatusCode::CONFLICT);
+    assert_eq!(
+        corps,
+        json!({"erreur": "La réservation n° 1 est déjà terminée : elle ne peut plus être annulée."})
+    );
+    let (_, journee) = lire(&app, "/salles/1/reservations?date=2030-01-15").await;
+    assert_eq!(journee, json!([terminee]));
+    let (statut, _) = annuler(&app, "2").await;
+    assert_eq!(statut, StatusCode::NO_CONTENT);
 }
