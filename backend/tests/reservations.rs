@@ -223,3 +223,66 @@ async fn refuse_un_corps_illisible_avec_un_message_en_francais() {
         );
     }
 }
+
+#[tokio::test]
+async fn consulte_les_reservations_d_une_salle_pour_une_journee() {
+    let app = application_de_test();
+    reserver(&app, 1, "14:00", "15:00").await;
+    reserver(&app, 1, "09:00", "10:00").await;
+    // Ni l'autre salle ni l'autre jour ne doivent apparaître.
+    reserver(&app, 2, "11:00", "12:00").await;
+    let autre_jour = demande("2030-01-16", "09:00", "10:00", 2);
+    poster(&app, "/salles/1/reservations", autre_jour).await;
+
+    let (statut, corps) = lire(&app, "/salles/1/reservations?date=2030-01-15").await;
+    assert_eq!(statut, StatusCode::OK);
+    let attendue = |debut: &str, fin: &str| {
+        json!({
+            "salle_id": 1,
+            "date": "2030-01-15",
+            "heure_debut": debut,
+            "heure_fin": fin,
+            "participants": 2,
+        })
+    };
+    assert_eq!(
+        corps,
+        json!([attendue("09:00", "10:00"), attendue("14:00", "15:00")])
+    );
+}
+
+#[tokio::test]
+async fn consulte_une_journee_sans_reservation() {
+    let app = application_de_test();
+    let (statut, corps) = lire(&app, "/salles/1/reservations?date=2030-01-15").await;
+    assert_eq!(statut, StatusCode::OK);
+    assert_eq!(corps, json!([]));
+}
+
+#[tokio::test]
+async fn refuse_la_consultation_d_une_salle_inconnue() {
+    let app = application_de_test();
+    let (statut, corps) = lire(&app, "/salles/99/reservations?date=2030-01-15").await;
+    assert_eq!(statut, StatusCode::NOT_FOUND);
+    assert_eq!(corps, json!({"erreur": "Salle inconnue."}));
+}
+
+#[tokio::test]
+async fn refuse_la_consultation_sans_date_valide() {
+    let app = application_de_test();
+    for (parametres, erreur) in [
+        (
+            "",
+            "Paramètre « date » obligatoire (format attendu : AAAA-MM-JJ).",
+        ),
+        (
+            "?date=demain",
+            "Date invalide : « demain » (format attendu : AAAA-MM-JJ).",
+        ),
+    ] {
+        let uri = format!("/salles/1/reservations{parametres}");
+        let (statut, corps) = lire(&app, &uri).await;
+        assert_eq!(statut, StatusCode::BAD_REQUEST);
+        assert_eq!(corps, json!({"erreur": erreur}));
+    }
+}
