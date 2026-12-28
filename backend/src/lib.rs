@@ -2,10 +2,13 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
 };
 use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize, Serializer};
@@ -35,6 +38,11 @@ struct DemandeReservation {
     heure_debut: String,
     heure_fin: String,
     participants: u32,
+}
+
+#[derive(Deserialize)]
+struct Journee {
+    date: String,
 }
 
 struct Etat {
@@ -67,7 +75,7 @@ impl IntoResponse for Erreur {
 pub fn application(salles: Vec<Salle>) -> Router {
     Router::new()
         .route("/salles", get(lister_salles))
-        .route("/salles/{id}/reservations", post(reserver))
+        .route("/salles/{id}/reservations", get(consulter).post(reserver))
         .with_state(Arc::new(Etat {
             salles,
             reservations: Mutex::default(),
@@ -134,6 +142,31 @@ async fn reserver(
     }
     reservations.push(reservation.clone());
     Ok((StatusCode::CREATED, Json(reservation)))
+}
+
+async fn consulter(
+    State(etat): State<Arc<Etat>>,
+    Path(id): Path<String>,
+    journee: Result<Query<Journee>, QueryRejection>,
+) -> Result<Json<Vec<Reservation>>, Erreur> {
+    let salle = etat.salle(&id)?;
+    let Query(journee) = journee.map_err(|_| {
+        Erreur(
+            StatusCode::BAD_REQUEST,
+            "Paramètre « date » obligatoire (format attendu : AAAA-MM-JJ).".to_string(),
+        )
+    })?;
+    let date = lire_date(&journee.date)?;
+    let mut reservations: Vec<_> = etat
+        .reservations
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.salle_id == salle.id && r.date == date)
+        .cloned()
+        .collect();
+    reservations.sort_by_key(|r| r.heure_debut);
+    Ok(Json(reservations))
 }
 
 const FORMAT_DATE: &str = "%Y-%m-%d";
