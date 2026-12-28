@@ -13,5 +13,9 @@ async fn main() -> std::io::Result<()> {
         .collect();
     let ecouteur = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
     println!("API à l'écoute sur http://127.0.0.1:3000");
-    axum::serve(ecouteur, application(salles)).await
+    axum::serve(
+        ecouteur,
+        application(salles, || chrono::Local::now().naive_local()),
+    )
+    .await
 }

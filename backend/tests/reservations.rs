@@ -4,23 +4,35 @@ use axum::{
     http::{Request, StatusCode},
 };
 use backend::{Salle, application};
+use chrono::{NaiveDate, NaiveDateTime};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+/// Heure courante des tests : le 15 janvier 2030 à 07:30.
+fn maintenant() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2030, 1, 15)
+        .unwrap()
+        .and_hms_opt(7, 30, 0)
+        .unwrap()
+}
+
 fn application_de_test() -> Router {
-    application(vec![
-        Salle {
-            id: 1,
-            nom: "Ampère".to_string(),
-            capacite: 4,
-        },
-        Salle {
-            id: 2,
-            nom: "Curie".to_string(),
-            capacite: 8,
-        },
-    ])
+    application(
+        vec![
+            Salle {
+                id: 1,
+                nom: "Ampère".to_string(),
+                capacite: 4,
+            },
+            Salle {
+                id: 2,
+                nom: "Curie".to_string(),
+                capacite: 8,
+            },
+        ],
+        maintenant,
+    )
 }
 
 async fn envoyer(app: &Router, requete: Request<Body>) -> (StatusCode, Value) {
@@ -90,8 +102,8 @@ async fn refuse_tout_chevauchement_sur_la_meme_salle() {
     reserver(&app, 1, "09:00", "11:00").await;
     for (debut, fin) in [
         ("09:00", "11:00"),
-        ("08:00", "09:01"),
-        ("10:59", "12:00"),
+        ("08:00", "09:30"),
+        ("10:30", "12:00"),
         ("09:30", "10:30"),
         ("08:00", "12:00"),
     ] {
@@ -285,4 +297,49 @@ async fn refuse_la_consultation_sans_date_valide() {
         assert_eq!(statut, StatusCode::BAD_REQUEST);
         assert_eq!(corps, json!({"erreur": erreur}));
     }
+}
+
+#[tokio::test]
+async fn refuse_un_creneau_non_aligne_sur_trente_minutes() {
+    let app = application_de_test();
+    for (debut, fin) in [("09:15", "10:00"), ("09:00", "09:45"), ("09:01", "09:31")] {
+        let (statut, corps) = reserver(&app, 1, debut, fin).await;
+        assert_eq!(statut, StatusCode::UNPROCESSABLE_ENTITY, "{debut}-{fin}");
+        assert_eq!(
+            corps,
+            json!({"erreur": "Créneau non aligné : les heures de début et de fin doivent tomber sur une tranche de 30 minutes (minutes à 00 ou 30)."})
+        );
+    }
+    // Durée minimale : une tranche de 30 minutes.
+    let (statut, _) = reserver(&app, 1, "09:30", "10:00").await;
+    assert_eq!(statut, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn refuse_un_creneau_dans_le_passe() {
+    let app = application_de_test();
+    // La veille, puis une fin antérieure et une fin égale à l'heure courante.
+    for (date, debut, fin) in [
+        ("2030-01-14", "09:00", "10:00"),
+        ("2030-01-15", "06:00", "07:00"),
+        ("2030-01-15", "07:00", "07:30"),
+    ] {
+        let corps = demande(date, debut, fin, 2);
+        let (statut, corps) = poster(&app, "/salles/1/reservations", corps).await;
+        assert_eq!(
+            statut,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{date} {debut}-{fin}"
+        );
+        assert_eq!(
+            corps,
+            json!({"erreur": "Créneau dans le passé : la réservation doit se terminer après l'heure actuelle."})
+        );
+    }
+}
+
+#[tokio::test]
+async fn accepte_un_creneau_en_cours() {
+    let (statut, _) = reserver(&application_de_test(), 1, "07:00", "08:00").await;
+    assert_eq!(statut, StatusCode::CREATED);
 }

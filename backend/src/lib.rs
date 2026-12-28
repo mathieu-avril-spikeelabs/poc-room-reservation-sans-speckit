@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize, Serializer};
 
 #[derive(Clone, Serialize)]
@@ -72,7 +72,7 @@ impl IntoResponse for Erreur {
     }
 }
 
-pub fn application(salles: Vec<Salle>) -> Router {
+pub fn application(salles: Vec<Salle>, _horloge: fn() -> NaiveDateTime) -> Router {
     Router::new()
         .route("/salles", get(lister_salles))
         .route("/salles/{id}/reservations", get(consulter).post(reserver))
