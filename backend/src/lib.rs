@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize, Serializer};
 
 #[derive(Clone, Serialize)]
@@ -46,6 +46,8 @@ struct Journee {
 }
 
 struct Etat {
+    /// Donne l'heure locale courante ; injectée pour que les tests la fixent.
+    horloge: fn() -> NaiveDateTime,
     salles: Vec<Salle>,
     reservations: Mutex<Vec<Reservation>>,
 }
@@ -72,11 +74,12 @@ impl IntoResponse for Erreur {
     }
 }
 
-pub fn application(salles: Vec<Salle>, _horloge: fn() -> NaiveDateTime) -> Router {
+pub fn application(salles: Vec<Salle>, horloge: fn() -> NaiveDateTime) -> Router {
     Router::new()
         .route("/salles", get(lister_salles))
         .route("/salles/{id}/reservations", get(consulter).post(reserver))
         .with_state(Arc::new(Etat {
+            horloge,
             salles,
             reservations: Mutex::default(),
         }))
@@ -110,6 +113,22 @@ async fn reserver(
     let refus = |message: String| Err(Erreur(StatusCode::UNPROCESSABLE_ENTITY, message));
     if reservation.heure_fin <= reservation.heure_debut {
         return refus("L'heure de fin doit être postérieure à l'heure de début.".to_string());
+    }
+    if [reservation.heure_debut, reservation.heure_fin]
+        .iter()
+        .any(|heure| heure.minute() % 30 != 0)
+    {
+        return refus(
+            "Créneau non aligné : les heures de début et de fin doivent tomber sur une tranche \
+             de 30 minutes (minutes à 00 ou 30)."
+                .to_string(),
+        );
+    }
+    if reservation.date.and_time(reservation.heure_fin) <= (etat.horloge)() {
+        return refus(
+            "Créneau dans le passé : la réservation doit se terminer après l'heure actuelle."
+                .to_string(),
+        );
     }
     if reservation.participants == 0 {
         return refus("Il faut au moins un participant.".to_string());

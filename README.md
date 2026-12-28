@@ -20,4 +20,4 @@ curl -X POST http://127.0.0.1:3000/salles/1/reservations \
   -d '{"date":"2030-01-15","heure_debut":"09:00","heure_fin":"10:30","participants":3}'
 ```
 
-Un refus renvoie `{"erreur": "…"}` : `400` requête ou format invalide, `404` salle inconnue, `409` chevauchement, `422` capacité dépassée, aucun participant ou créneau incohérent.
+Un refus renvoie `{"erreur": "…"}` : `400` requête ou format invalide, `404` salle inconnue, `409` chevauchement, `422` capacité dépassée, aucun participant, ou créneau incohérent, non aligné sur 30 minutes (minutes à 00 ou 30) ou déjà terminé (heure locale du serveur).
