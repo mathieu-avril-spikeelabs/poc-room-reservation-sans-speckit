@@ -14,7 +14,7 @@ Application de réservation de salles de réunion : API REST en Rust (axum), pui
 
 ## Structure
 - `backend/` : API REST en Rust (axum), membre d'un workspace Cargo défini par le `Cargo.toml` racine. L'API écoute sur `127.0.0.1:3000`.
-- `frontend/` (à venir) : `frontend/package.json` DOIT fournir un script `check` qui enchaîne formatage, lint, typage et tests sans réseau ; `./check.sh` l'appelle avec `npm ci && npm run check`.
+- `frontend/` : interface web en TypeScript + React, servie par Vite en développement sur `http://localhost:5173` ; Vite relaie `/api` vers l'API. `frontend/package.json` DOIT fournir un script `check` qui enchaîne formatage, lint, typage et tests sans réseau ; `./check.sh` l'appelle avec `npm ci && npm run check`.
 
 ## Vérifications
 Toutes les commandes se lancent depuis la racine du dépôt.
